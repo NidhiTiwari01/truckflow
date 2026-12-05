@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  DRIVER
+  ADMIN
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  BUSY
+  OFFLINE
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum VehicleStatus {
+  AVAILABLE
+  ON_TRIP
+  MAINTENANCE
+  INACTIVE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  DRIVER_ASSIGNED
+  DRIVER_ARRIVED
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+enum TripStatus {
+  SCHEDULED
+  EN_ROUTE_PICKUP
+  AT_PICKUP
+  IN_TRANSIT
+  DELIVERED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum NotificationType {
+  BOOKING
+  PAYMENT
+  TRIP
+  SYSTEM
+}
+
+model User {
+  id           String           @id @default(uuid())
+  name         String
+  email        String           @unique
+  phone        String
+  passwordHash String
+  role         Role             @default(CUSTOMER)
+  avatar       String?
+  isActive     Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  customerProfile CustomerProfile?
+  driverProfile   DriverProfile?
+  vehicles        Vehicle[]        @relation("DriverVehicles")
+  customerBookings Booking[]       @relation("CustomerBookings")
+  driverBookings   Booking[]       @relation("DriverBookings")
+  notifications   Notification[]
+  auditLogs       AuditLog[]       @relation("AdminAuditLogs")
+
+  @@index([email])
+  @@index([role])
+}
+
+model CustomerProfile {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  businessName String?
+  address      String?
+  city         String?
+  state        String?
+  pincode      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DriverProfile {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  licenseNumber      String
+  licenseExpiry      DateTime
+  experience         Int                @default(1)
+  rating             Float              @default(5.0)
+  totalTrips         Int                @default(0)
+  availabilityStatus AvailabilityStatus @default(OFFLINE)
+  verificationStatus VerificationStatus @default(PENDING)
+  currentLatitude    Float?
+  currentLongitude   Float?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([availabilityStatus])
+  @@index([verificationStatus])
+}
+
+model Vehicle {
+  id                 String        @id @default(uuid())
+  ownerId            String
+  registrationNumber String        @unique
+  vehicleType        String
+  brand              String
+  model              String
+  manufacturingYear  Int
+  capacity           Float
+  fuelType           String        @default("Diesel")
+  insuranceExpiry    DateTime
+  fitnessExpiry      DateTime
+  status             VehicleStatus @default(AVAILABLE)
+  imageUrl           String?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  owner    User      @relation("DriverVehicles", fields: [ownerId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@index([ownerId])
+  @@index([vehicleType])
+  @@index([status])
+}
+
+model Cargo {
+  id                  String   @id @default(uuid())
+  bookingId           String   @unique
+  cargoType           String
+  weight              Float
+  description         String?
+  specialRequirements String?
+  createdAt           DateTime @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Booking {
+  id              String        @id @default(uuid())
+  bookingNumber   String        @unique
+  customerId      String
+  driverId        String?
+  vehicleId       String?
+  pickupLocation  String
+  pickupLatitude  Float
+  pickupLongitude Float
+  dropLocation    String
+  dropLatitude    Float
+  dropLongitude   Float
+  pickupDate      DateTime
+  pickupTime      String
+  distance        Float
+  estimatedFare   Float
+  serviceFee      Float
+  totalAmount     Float
+  status          BookingStatus @default(PENDING)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  customer User      @relation("CustomerBookings", fields: [customerId], references: [id])
+  driver   User?     @relation("DriverBookings", fields: [driverId], references: [id])
+  vehicle  Vehicle?  @relation(fields: [vehicleId], references: [id])
+  cargo    Cargo?
+  trip     Trip?
+  payments Payment[]
+
+  @@index([customerId])
+  @@index([driverId])
+  @@index([bookingNumber])
+  @@index([status])
+}
+
+model Trip {
+  id                String     @id @default(uuid())
+  bookingId         String     @unique
+  startedAt         DateTime?
+  completedAt       DateTime?
+  currentLatitude   Float
+  currentLongitude  Float
+  estimatedArrival  DateTime?
+  distanceTravelled Float      @default(0.0)
+  status            TripStatus @default(SCHEDULED)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  bookingId     String
+  transactionId String        @unique
+  amount        Float
+  currency      String        @default("INR")
+  paymentMethod String
+  status        PaymentStatus @default(PENDING)
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@index([status])
+  @@index([transactionId])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      NotificationType @default(SYSTEM)
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  adminId   String?
+  action    String
+  entity    String
+  entityId  String
+  details   String?
+  createdAt DateTime @default(now())
+
+  admin User? @relation("AdminAuditLogs", fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([adminId])
+  @@index([entity])
+  @@index([createdAt])
+}

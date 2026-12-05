@@ -1,0 +1,355 @@
+import { Response, NextFunction } from 'express';
+import prisma from '../prisma.js';
+import { ApiResponse } from '../utils/apiResponse.js';
+import { AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import { createBookingSchema } from '../validators/bookingValidators.js';
+import { generateBookingNumber, generateTransactionId } from '../utils/bookingNumber.js';
+import { calculateFare } from '../utils/fareEngine.js';
+import { createNotification } from '../services/notificationService.js';
+
+export const createBooking = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const customerId = req.user?.userId;
+    const validatedData = createBookingSchema.parse(req.body);
+
+    // Calculate fare
+    const fare = calculateFare({
+      distanceKm: validatedData.distance,
+      vehicleType: validatedData.vehicleType,
+      cargoWeightTons: validatedData.cargo.weight,
+    });
+
+    const bookingNumber = generateBookingNumber();
+
+    // Check if a specific vehicle was selected or auto-match
+    let driverId: string | undefined = undefined;
+    let vehicleId: string | undefined = validatedData.vehicleId;
+
+    if (vehicleId) {
+      const selectedVehicle = await prisma.vehicle.findUnique({
+        where: { id: vehicleId },
+        include: { owner: true },
+      });
+      if (selectedVehicle) {
+        driverId = selectedVehicle.ownerId;
+      }
+    } else {
+      // Auto-assign first available verified driver with suitable vehicle type
+      const matchedVehicle = await prisma.vehicle.findFirst({
+        where: {
+          vehicleType: validatedData.vehicleType,
+          status: 'AVAILABLE',
+          owner: {
+            driverProfile: {
+              availabilityStatus: 'AVAILABLE',
+              verificationStatus: 'VERIFIED',
+            },
+          },
+        },
+        include: { owner: true },
+      });
+
+      if (matchedVehicle) {
+        vehicleId = matchedVehicle.id;
+        driverId = matchedVehicle.ownerId;
+      }
+    }
+
+    const bookingStatus = driverId ? 'CONFIRMED' : 'PENDING';
+
+    const result = await prisma.$transaction(async (tx) => {
+      const booking = await tx.booking.create({
+        data: {
+          bookingNumber,
+          customerId: customerId!,
+          driverId,
+          vehicleId,
+          pickupLocation: validatedData.pickupLocation,
+          pickupLatitude: validatedData.pickupLatitude,
+          pickupLongitude: validatedData.pickupLongitude,
+          dropLocation: validatedData.dropLocation,
+          dropLatitude: validatedData.dropLatitude,
+          dropLongitude: validatedData.dropLongitude,
+          pickupDate: new Date(validatedData.pickupDate),
+          pickupTime: validatedData.pickupTime,
+          distance: validatedData.distance,
+          estimatedFare: fare.baseFare + fare.distanceFare + fare.weightSurcharge,
+          serviceFee: fare.serviceFee,
+          totalAmount: fare.totalAmount,
+          status: bookingStatus,
+        },
+      });
+
+      const cargo = await tx.cargo.create({
+        data: {
+          bookingId: booking.id,
+          cargoType: validatedData.cargo.cargoType,
+          weight: validatedData.cargo.weight,
+          description: validatedData.cargo.description || null,
+          specialRequirements: validatedData.cargo.specialRequirements || null,
+        },
+      });
+
+      const trip = await tx.trip.create({
+        data: {
+          bookingId: booking.id,
+          currentLatitude: validatedData.pickupLatitude,
+          currentLongitude: validatedData.pickupLongitude,
+          status: 'SCHEDULED',
+        },
+      });
+
+      const payment = await tx.payment.create({
+        data: {
+          bookingId: booking.id,
+          transactionId: generateTransactionId('TF'),
+          amount: fare.totalAmount,
+          currency: 'INR',
+          paymentMethod: validatedData.paymentMethod,
+          status: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? 'PENDING' : 'PAID',
+          paidAt: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? null : new Date(),
+        },
+      });
+
+      if (vehicleId) {
+        await tx.vehicle.update({
+          where: { id: vehicleId },
+          data: { status: 'ON_TRIP' },
+        });
+      }
+
+      return { booking, cargo, trip, payment };
+    });
+
+    await createNotification(
+      customerId!,
+      'Booking Created',
+      `Your booking #${bookingNumber} has been received and confirmed.`,
+      'BOOKING'
+    );
+
+    if (driverId) {
+      await createNotification(
+        driverId,
+        'New Trip Assigned',
+        `You have been assigned booking #${bookingNumber} from ${validatedData.pickupLocation} to ${validatedData.dropLocation}.`,
+        'TRIP'
+      );
+    }
+
+    ApiResponse.success(res, result, 'Booking created successfully', 201);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getMyBookings = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const customerId = req.user?.userId;
+    const { status } = req.query;
+
+    const where: any = { customerId };
+    if (status && typeof status === 'string') {
+      where.status = status;
+    }
+
+    const bookings = await prisma.booking.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        cargo: true,
+        vehicle: true,
+        driver: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            avatar: true,
+            driverProfile: true,
+          },
+        },
+        trip: true,
+        payments: true,
+      },
+    });
+
+    ApiResponse.success(res, bookings);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getBookingById = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+    const userRole = req.user?.role;
+
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: {
+        cargo: true,
+        vehicle: true,
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            avatar: true,
+            customerProfile: true,
+          },
+        },
+        driver: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            avatar: true,
+            driverProfile: true,
+          },
+        },
+        trip: true,
+        payments: true,
+      },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, 'Booking not found');
+      return;
+    }
+
+    if (
+      userRole !== 'ADMIN' &&
+      booking.customerId !== userId &&
+      booking.driverId !== userId
+    ) {
+      ApiResponse.forbidden(res, 'You are not authorized to view this booking');
+      return;
+    }
+
+    ApiResponse.success(res, booking);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cancelBooking = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+    const userRole = req.user?.role;
+
+    const booking = await prisma.booking.findUnique({
+      where: { id },
+      include: { vehicle: true },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, 'Booking not found');
+      return;
+    }
+
+    if (userRole !== 'ADMIN' && booking.customerId !== userId) {
+      ApiResponse.forbidden(res, 'You are not authorized to cancel this booking');
+      return;
+    }
+
+    if (['IN_TRANSIT', 'DELIVERED'].includes(booking.status)) {
+      ApiResponse.badRequest(res, 'Cannot cancel a booking that is in transit or delivered');
+      return;
+    }
+
+    const updatedBooking = await prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+      });
+
+      if (booking.vehicleId) {
+        await tx.vehicle.update({
+          where: { id: booking.vehicleId },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      if (booking.status === 'CONFIRMED') {
+        await tx.payment.updateMany({
+          where: { bookingId: id, status: 'PAID' },
+          data: { status: 'REFUNDED' },
+        });
+      }
+
+      return updated;
+    });
+
+    await createNotification(
+      booking.customerId,
+      'Booking Cancelled',
+      `Your booking #${booking.bookingNumber} has been cancelled.`,
+      'BOOKING'
+    );
+
+    if (booking.driverId) {
+      await createNotification(
+        booking.driverId,
+        'Booking Cancelled',
+        `Booking #${booking.bookingNumber} was cancelled by customer.`,
+        'BOOKING'
+      );
+    }
+
+    ApiResponse.success(res, updatedBooking, 'Booking cancelled successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const trackPublicBooking = async (req: any, res: Response, next: NextFunction) => {
+  try {
+    const bookingNumber = (req.params.bookingNumber as string).toUpperCase();
+
+    const booking = await prisma.booking.findUnique({
+      where: { bookingNumber },
+      include: {
+        cargo: { select: { cargoType: true, weight: true } },
+        vehicle: {
+          select: {
+            brand: true,
+            model: true,
+            registrationNumber: true,
+            vehicleType: true,
+          },
+        },
+        driver: { select: { name: true, phone: true } },
+        trip: true,
+      },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, `No booking found matching ${bookingNumber}`);
+      return;
+    }
+
+    ApiResponse.success(res, booking);
+  } catch (error) {
+    next(error);
+  }
+};

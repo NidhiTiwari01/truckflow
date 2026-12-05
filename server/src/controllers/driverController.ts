@@ -1,0 +1,628 @@
+import { Response, NextFunction } from 'express';
+import prisma from '../prisma.js';
+import { ApiResponse } from '../utils/apiResponse.js';
+import { AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import {
+  updateAvailabilitySchema,
+  updateLocationSchema,
+  createVehicleSchema,
+  updateVehicleSchema,
+} from '../validators/driverValidators.js';
+import { createNotification } from '../services/notificationService.js';
+
+export const getDriverDashboard = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+
+    const [driverProfile, vehicles, activeTripBooking, pendingRequestsCount] = await Promise.all([
+      prisma.driverProfile.findUnique({ where: { userId } }),
+      prisma.vehicle.findMany({ where: { ownerId: userId } }),
+      prisma.booking.findFirst({
+        where: {
+          driverId: userId,
+          status: { in: ['DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+        },
+        include: {
+          cargo: true,
+          trip: true,
+          customer: { select: { name: true, phone: true } },
+          vehicle: true,
+        },
+      }),
+      prisma.booking.count({
+        where: {
+          status: 'PENDING',
+        },
+      }),
+    ]);
+
+    const completedBookings = await prisma.booking.findMany({
+      where: {
+        driverId: userId,
+        status: 'DELIVERED',
+      },
+      select: { estimatedFare: true, createdAt: true },
+    });
+
+    const totalEarnings = completedBookings.reduce((sum, b) => sum + b.estimatedFare, 0);
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayBookings = completedBookings.filter(
+      (b) => new Date(b.createdAt) >= todayStart
+    );
+    const todayEarnings = todayBookings.reduce((sum, b) => sum + b.estimatedFare, 0);
+
+    ApiResponse.success(res, {
+      profile: driverProfile,
+      stats: {
+        totalEarnings,
+        todayEarnings,
+        totalTrips: driverProfile?.totalTrips || 0,
+        rating: driverProfile?.rating || 5.0,
+        availabilityStatus: driverProfile?.availabilityStatus || 'OFFLINE',
+        verificationStatus: driverProfile?.verificationStatus || 'PENDING',
+        vehiclesCount: vehicles.length,
+        pendingRequestsCount,
+      },
+      activeTrip: activeTripBooking,
+      vehicles,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverRequests = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+
+    const driver = await prisma.driverProfile.findUnique({ where: { userId } });
+    if (!driver || driver.verificationStatus !== 'VERIFIED') {
+      ApiResponse.badRequest(res, 'Driver must be verified to accept ride requests');
+      return;
+    }
+
+    const requests = await prisma.booking.findMany({
+      where: {
+        OR: [
+          { status: 'PENDING', driverId: null },
+          { status: 'PENDING', driverId: userId },
+        ],
+      },
+      include: {
+        cargo: true,
+        customer: { select: { id: true, name: true, phone: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    ApiResponse.success(res, requests);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const acceptBookingRequest = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const driverProfile = await prisma.driverProfile.findUnique({ where: { userId } });
+    if (driverProfile?.verificationStatus !== 'VERIFIED') {
+      ApiResponse.badRequest(res, 'Only verified drivers can accept bookings');
+      return;
+    }
+
+    const vehicle = await prisma.vehicle.findFirst({
+      where: { ownerId: userId, status: 'AVAILABLE' },
+    });
+
+    if (!vehicle) {
+      ApiResponse.badRequest(res, 'No available vehicle found. Please register or free a vehicle.');
+      return;
+    }
+
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking || (booking.status !== 'PENDING' && booking.driverId !== userId)) {
+      ApiResponse.badRequest(res, 'Booking is no longer available to accept');
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const b = await tx.booking.update({
+        where: { id },
+        data: {
+          driverId: userId,
+          vehicleId: vehicle.id,
+          status: 'DRIVER_ASSIGNED',
+        },
+        include: { customer: true, cargo: true, trip: true },
+      });
+
+      await tx.vehicle.update({
+        where: { id: vehicle.id },
+        data: { status: 'ON_TRIP' },
+      });
+
+      await tx.driverProfile.update({
+        where: { userId },
+        data: { availabilityStatus: 'BUSY' },
+      });
+
+      return b;
+    });
+
+    await createNotification(
+      updated.customerId,
+      'Driver Assigned',
+      `Driver has accepted your booking #${updated.bookingNumber} with vehicle ${vehicle.registrationNumber}.`,
+      'TRIP'
+    );
+
+    ApiResponse.success(res, updated, 'Booking request accepted');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const rejectBookingRequest = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const booking = await prisma.booking.findUnique({ where: { id } });
+    if (!booking) {
+      ApiResponse.notFound(res, 'Booking not found');
+      return;
+    }
+
+    if (booking.driverId === userId) {
+      await prisma.booking.update({
+        where: { id },
+        data: {
+          driverId: null,
+          status: 'PENDING',
+        },
+      });
+    }
+
+    ApiResponse.success(res, null, 'Booking request rejected');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverTrips = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+    const { status } = req.query;
+
+    const where: any = { driverId: userId };
+    if (status && typeof status === 'string') {
+      where.status = status;
+    }
+
+    const trips = await prisma.booking.findMany({
+      where,
+      include: {
+        cargo: true,
+        vehicle: true,
+        trip: true,
+        customer: { select: { id: true, name: true, phone: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    ApiResponse.success(res, trips);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverTripById = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const booking = await prisma.booking.findFirst({
+      where: {
+        id,
+        driverId: userId,
+      },
+      include: {
+        cargo: true,
+        vehicle: true,
+        trip: true,
+        customer: { select: { id: true, name: true, phone: true } },
+        payments: true,
+      },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, 'Trip not found');
+      return;
+    }
+
+    ApiResponse.success(res, booking);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const startDriverTrip = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const booking = await prisma.booking.findFirst({
+      where: { id, driverId: userId },
+      include: { trip: true },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, 'Trip not found');
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const b = await tx.booking.update({
+        where: { id },
+        data: { status: 'IN_TRANSIT' },
+      });
+
+      if (booking.trip) {
+        await tx.trip.update({
+          where: { id: booking.trip.id },
+          data: {
+            startedAt: new Date(),
+            status: 'IN_TRANSIT',
+          },
+        });
+      }
+
+      return b;
+    });
+
+    await createNotification(
+      booking.customerId,
+      'Trip In Transit',
+      `Your cargo for booking #${booking.bookingNumber} is now in transit!`,
+      'TRIP'
+    );
+
+    ApiResponse.success(res, updated, 'Trip started successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const completeDriverTrip = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const booking = await prisma.booking.findFirst({
+      where: { id, driverId: userId },
+      include: { trip: true, vehicle: true },
+    });
+
+    if (!booking) {
+      ApiResponse.notFound(res, 'Trip not found');
+      return;
+    }
+
+    const completed = await prisma.$transaction(async (tx) => {
+      const b = await tx.booking.update({
+        where: { id },
+        data: { status: 'DELIVERED' },
+      });
+
+      if (booking.trip) {
+        await tx.trip.update({
+          where: { id: booking.trip.id },
+          data: {
+            completedAt: new Date(),
+            status: 'COMPLETED',
+            currentLatitude: booking.dropLatitude,
+            currentLongitude: booking.dropLongitude,
+            distanceTravelled: booking.distance,
+          },
+        });
+      }
+
+      if (booking.vehicleId) {
+        await tx.vehicle.update({
+          where: { id: booking.vehicleId },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      await tx.driverProfile.update({
+        where: { userId },
+        data: {
+          availabilityStatus: 'AVAILABLE',
+          totalTrips: { increment: 1 },
+        },
+      });
+
+      return b;
+    });
+
+    await createNotification(
+      booking.customerId,
+      'Delivery Completed',
+      `Your shipment #${booking.bookingNumber} has been delivered successfully!`,
+      'TRIP'
+    );
+
+    ApiResponse.success(res, completed, 'Trip completed successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateDriverLocation = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+    const { latitude, longitude, tripId } = updateLocationSchema.parse(req.body);
+
+    await prisma.driverProfile.update({
+      where: { userId },
+      data: {
+        currentLatitude: latitude,
+        currentLongitude: longitude,
+      },
+    });
+
+    if (tripId) {
+      await prisma.trip.update({
+        where: { id: tripId },
+        data: {
+          currentLatitude: latitude,
+          currentLongitude: longitude,
+        },
+      });
+    }
+
+    ApiResponse.success(res, { latitude, longitude }, 'Location updated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateAvailability = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+    const { availabilityStatus } = updateAvailabilitySchema.parse(req.body);
+
+    const updated = await prisma.driverProfile.update({
+      where: { userId },
+      data: { availabilityStatus },
+    });
+
+    ApiResponse.success(res, updated, 'Availability status updated');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverVehicles = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+    const vehicles = await prisma.vehicle.findMany({
+      where: { ownerId: userId },
+      orderBy: { createdAt: 'desc' },
+    });
+    ApiResponse.success(res, vehicles);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createDriverVehicle = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+    const validatedData = createVehicleSchema.parse(req.body);
+
+    const existing = await prisma.vehicle.findUnique({
+      where: { registrationNumber: validatedData.registrationNumber.toUpperCase() },
+    });
+
+    if (existing) {
+      ApiResponse.badRequest(res, 'A vehicle with this registration number already exists');
+      return;
+    }
+
+    const vehicle = await prisma.vehicle.create({
+      data: {
+        ownerId: userId!,
+        registrationNumber: validatedData.registrationNumber.toUpperCase(),
+        vehicleType: validatedData.vehicleType,
+        brand: validatedData.brand,
+        model: validatedData.model,
+        manufacturingYear: validatedData.manufacturingYear,
+        capacity: validatedData.capacity,
+        fuelType: validatedData.fuelType,
+        insuranceExpiry: new Date(validatedData.insuranceExpiry),
+        fitnessExpiry: new Date(validatedData.fitnessExpiry),
+        imageUrl: validatedData.imageUrl || null,
+        status: 'AVAILABLE',
+      },
+    });
+
+    ApiResponse.success(res, vehicle, 'Vehicle registered successfully', 201);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateDriverVehicle = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+    const validatedData = updateVehicleSchema.parse(req.body);
+
+    const vehicle = await prisma.vehicle.findFirst({
+      where: { id, ownerId: userId },
+    });
+
+    if (!vehicle) {
+      ApiResponse.notFound(res, 'Vehicle not found or unauthorized');
+      return;
+    }
+
+    const updated = await prisma.vehicle.update({
+      where: { id },
+      data: {
+        ...validatedData,
+        registrationNumber: validatedData.registrationNumber?.toUpperCase(),
+        insuranceExpiry: validatedData.insuranceExpiry
+          ? new Date(validatedData.insuranceExpiry)
+          : undefined,
+        fitnessExpiry: validatedData.fitnessExpiry
+          ? new Date(validatedData.fitnessExpiry)
+          : undefined,
+      },
+    });
+
+    ApiResponse.success(res, updated, 'Vehicle updated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteDriverVehicle = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const id = req.params.id as string;
+    const userId = req.user?.userId;
+
+    const vehicle = await prisma.vehicle.findFirst({
+      where: { id, ownerId: userId },
+    });
+
+    if (!vehicle) {
+      ApiResponse.notFound(res, 'Vehicle not found or unauthorized');
+      return;
+    }
+
+    if (vehicle.status === 'ON_TRIP') {
+      ApiResponse.badRequest(res, 'Cannot delete a vehicle that is currently on a trip');
+      return;
+    }
+
+    await prisma.vehicle.delete({ where: { id } });
+    ApiResponse.success(res, null, 'Vehicle deleted successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverEarnings = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const userId = req.user?.userId;
+
+    const trips = await prisma.booking.findMany({
+      where: {
+        driverId: userId,
+        status: 'DELIVERED',
+      },
+      include: {
+        cargo: true,
+        vehicle: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const totalEarnings = trips.reduce((acc, t) => acc + t.estimatedFare, 0);
+
+    const dailyEarningsMap: Record<string, number> = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().split('T')[0];
+      dailyEarningsMap[key] = 0;
+    }
+
+    trips.forEach((t) => {
+      const dateKey = new Date(t.createdAt).toISOString().split('T')[0];
+      if (dailyEarningsMap[dateKey] !== undefined) {
+        dailyEarningsMap[dateKey] += t.estimatedFare;
+      }
+    });
+
+    const dailyEarnings = Object.entries(dailyEarningsMap).map(([date, amount]) => ({
+      date,
+      amount,
+    }));
+
+    ApiResponse.success(res, {
+      totalEarnings,
+      completedTripsCount: trips.length,
+      dailyEarnings,
+      trips,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
