@@ -1,5 +1,6 @@
 import express, { Express, Request, Response } from 'express';
 import cors from 'cors';
+import { config } from './config/index.js';
 import { errorHandler } from './middleware/errorMiddleware.js';
 
 // Route imports
@@ -20,7 +21,7 @@ export const createApp = (): Express => {
   // Middleware
   app.use(
     cors({
-      origin: '*', // Allow all in dev / preview
+      origin: config.clientUrl,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
@@ -34,7 +35,7 @@ export const createApp = (): Express => {
     res.json({
       message: 'TruckFlow Logistics API Server is running',
       version: '1.0.0',
-      frontendUrl: 'http://localhost:5173',
+      frontendUrl: config.clientUrl,
       docsUrl: 'http://localhost:5000/api/docs',
       healthUrl: 'http://localhost:5000/health',
     });
