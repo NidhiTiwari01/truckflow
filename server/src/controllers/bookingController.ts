@@ -14,6 +14,10 @@ export const createBooking = async (
 ) => {
   try {
     const customerId = req.user?.userId;
+    if (req.user?.role !== 'CUSTOMER') {
+      ApiResponse.forbidden(res, 'Only customer accounts can create bookings');
+      return;
+    }
     const validatedData = createBookingSchema.parse(req.body);
 
     // Calculate fare
@@ -34,9 +38,23 @@ export const createBooking = async (
         where: { id: vehicleId },
         include: { owner: true },
       });
-      if (selectedVehicle) {
-        driverId = selectedVehicle.ownerId;
+      if (!selectedVehicle || selectedVehicle.status !== 'AVAILABLE') {
+        ApiResponse.badRequest(res, 'Selected vehicle is unavailable');
+        return;
       }
+      const driverProfile = await prisma.driverProfile.findUnique({
+        where: { userId: selectedVehicle.ownerId },
+        select: { verificationStatus: true, availabilityStatus: true },
+      });
+      if (
+        !driverProfile ||
+        driverProfile.verificationStatus !== 'VERIFIED' ||
+        driverProfile.availabilityStatus !== 'AVAILABLE'
+      ) {
+        ApiResponse.badRequest(res, 'Selected vehicle owner is not an available verified driver');
+        return;
+      }
+      driverId = selectedVehicle.ownerId;
     } else {
       // Auto-assign first available verified driver with suitable vehicle type
       const matchedVehicle = await prisma.vehicle.findFirst({
