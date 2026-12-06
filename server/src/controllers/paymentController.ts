@@ -99,58 +99,14 @@ export const createCheckoutSession = async (
 export const verifyPayment = async (
   req: AuthenticatedRequest,
   res: Response,
-  next: NextFunction
+  _next: NextFunction
 ) => {
-  try {
-    const { transactionId, paymentMethod, status = 'PAID' } = req.body;
-
-    const payment = await prisma.payment.findUnique({
-      where: { transactionId },
-      include: { booking: true },
-    });
-
-    if (!payment) {
-      ApiResponse.notFound(res, 'Payment record not found');
-      return;
-    }
-
-    const isSuccess = status === 'PAID';
-
-    const updatedPayment = await prisma.$transaction(async (tx) => {
-      const p = await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: isSuccess ? 'PAID' : 'FAILED',
-          paidAt: isSuccess ? new Date() : null,
-          paymentMethod: paymentMethod || payment.paymentMethod,
-        },
-      });
-
-      if (isSuccess && payment.booking.status === 'PENDING') {
-        await tx.booking.update({
-          where: { id: payment.bookingId },
-          data: { status: 'CONFIRMED' },
-        });
-      }
-
-      return p;
-    });
-
-    if (isSuccess) {
-      await createNotification(
-        payment.booking.customerId,
-        'Payment Received',
-        `Payment of ₹${payment.amount} for booking #${payment.booking.bookingNumber} was successful.`,
-        'PAYMENT'
-      );
-    }
-
-    ApiResponse.success(
-      res,
-      updatedPayment,
-      isSuccess ? 'Payment verified successfully' : 'Payment marked as failed'
-    );
-  } catch (error) {
-    next(error);
-  }
+  // A client-submitted status or transaction ID is not proof of payment.
+  // Enable this endpoint only after integrating and verifying a real
+  // provider signature server-side.
+  return ApiResponse.error(
+    res,
+    'Payment verification is disabled: no payment provider is configured',
+    501
+  );
 };
