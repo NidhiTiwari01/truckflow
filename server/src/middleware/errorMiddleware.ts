@@ -30,9 +30,12 @@ export const errorHandler = (
     }
   }
 
+  const statusCode = Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode < 500
+    ? err.statusCode
+    : 500;
   ApiResponse.error(
     res,
-    err.message || 'An unexpected internal server error occurred',
-    err.statusCode || 500
+    statusCode === 500 ? 'An unexpected internal server error occurred' : err.message,
+    statusCode
   );
 };
