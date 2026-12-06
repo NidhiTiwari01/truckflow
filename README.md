@@ -1,3 +1,4 @@
+
 # TruckFlow — Complete Full-Stack Truck Booking & Fleet Management Platform
 
 > **"Making Goods Transportation as Simple as Booking a Ride."**
@@ -189,3 +190,7 @@ TRUCKFLOW/
 ```
 
 TruckFlow is designed for enterprise resilience, scale, and rapid deployment.
+
+# Truck-booking-dashboard
+Truck and heavy vehicle booking platform dashboard
+
