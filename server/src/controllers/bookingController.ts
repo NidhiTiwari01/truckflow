@@ -110,8 +110,8 @@ export const createBooking = async (
           amount: fare.totalAmount,
           currency: 'INR',
           paymentMethod: validatedData.paymentMethod,
-          status: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? 'PENDING' : 'PAID',
-          paidAt: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? null : new Date(),
+          status: 'PENDING',
+          paidAt: null,
         },
       });
 
@@ -322,9 +322,15 @@ export const cancelBooking = async (
   }
 };
 
-export const trackPublicBooking = async (req: any, res: Response, next: NextFunction) => {
+export const trackPublicBooking = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
   try {
     const bookingNumber = (req.params.bookingNumber as string).toUpperCase();
+    const userId = req.user?.userId;
+    const userRole = req.user?.role;
 
     const booking = await prisma.booking.findUnique({
       where: { bookingNumber },
@@ -334,17 +340,33 @@ export const trackPublicBooking = async (req: any, res: Response, next: NextFunc
           select: {
             brand: true,
             model: true,
-            registrationNumber: true,
             vehicleType: true,
           },
         },
-        driver: { select: { name: true, phone: true } },
-        trip: true,
+        driver: { select: { name: true } },
+        trip: {
+          select: {
+            status: true,
+            distanceTravelled: true,
+            estimatedArrival: true,
+            currentLatitude: true,
+            currentLongitude: true,
+          },
+        },
       },
     });
 
     if (!booking) {
-      ApiResponse.notFound(res, `No booking found matching ${bookingNumber}`);
+      ApiResponse.notFound(res, 'Booking not found');
+      return;
+    }
+
+    if (
+      userRole !== 'ADMIN' &&
+      booking.customerId !== userId &&
+      booking.driverId !== userId
+    ) {
+      ApiResponse.forbidden(res, 'You are not authorized to track this booking');
       return;
     }
 
