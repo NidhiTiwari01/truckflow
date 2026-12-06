@@ -1,8 +1,9 @@
-import { Request, Response, NextFunction } from 'express';
+import { Response, NextFunction } from 'express';
+import { AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import prisma from '../prisma.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 
-export const getTripById = async (req: Request, res: Response, next: NextFunction) => {
+export const getTripById = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const id = req.params.id as string;
 
@@ -32,6 +33,11 @@ export const getTripById = async (req: Request, res: Response, next: NextFunctio
       ApiResponse.notFound(res, 'Trip not found');
       return;
     }
+    const userId = req.user?.userId;
+    if (req.user?.role !== 'ADMIN' && trip.booking.customerId !== userId && trip.booking.driverId !== userId) {
+      ApiResponse.forbidden(res, 'You are not authorized to view this trip');
+      return;
+    }
 
     ApiResponse.success(res, trip);
   } catch (error) {
@@ -59,6 +65,8 @@ export const getTripLocation = async (req: Request, res: Response, next: NextFun
         completedAt: true,
         booking: {
           select: {
+            customerId: true,
+            driverId: true,
             bookingNumber: true,
             pickupLocation: true,
             pickupLatitude: true,
@@ -75,6 +83,12 @@ export const getTripLocation = async (req: Request, res: Response, next: NextFun
 
     if (!trip) {
       ApiResponse.notFound(res, 'Trip not found');
+      return;
+    }
+
+    const userId = req.user?.userId;
+    if (req.user?.role !== 'ADMIN' && trip.booking.customerId !== userId && trip.booking.driverId !== userId) {
+      ApiResponse.forbidden(res, 'You are not authorized to view this trip location');
       return;
     }
 
@@ -98,6 +112,10 @@ export const simulateTripStep = async (req: Request, res: Response, next: NextFu
 
     if (!trip || !trip.booking) {
       ApiResponse.notFound(res, 'Trip or associated booking not found');
+      return;
+    }
+    if (req.user?.role !== 'ADMIN' && (req.user?.role !== 'DRIVER' || trip.booking.driverId !== req.user.userId)) {
+      ApiResponse.forbidden(res, 'Only the assigned driver or an administrator can update this trip');
       return;
     }
 
