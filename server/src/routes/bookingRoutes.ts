@@ -10,11 +10,9 @@ import { authenticate } from '../middleware/authMiddleware.js';
 
 const router = Router();
 
-// Public tracking lookup
-router.get('/track/:bookingNumber', trackPublicBooking);
-
-// Protected routes
+// All booking and tracking routes require authentication.
 router.use(authenticate);
+router.get('/track/:bookingNumber', trackPublicBooking);
 router.post('/', createBooking);
 router.get('/my', getMyBookings);
 router.get('/:id', getBookingById);
