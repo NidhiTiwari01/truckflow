@@ -45,7 +45,7 @@ export const getTripById = async (req: AuthenticatedRequest, res: Response, next
   }
 };
 
-export const getTripLocation = async (req: Request, res: Response, next: NextFunction) => {
+export const getTripLocation = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const id = req.params.id as string;
 
@@ -98,10 +98,14 @@ export const getTripLocation = async (req: Request, res: Response, next: NextFun
   }
 };
 
-export const simulateTripStep = async (req: Request, res: Response, next: NextFunction) => {
+export const simulateTripStep = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const id = req.params.id as string;
-    const { progressPercent } = req.body; // 0 to 100
+    const progressPercent = Number(req.body?.progressPercent);
+    if (!Number.isFinite(progressPercent) || progressPercent < 0 || progressPercent > 100) {
+      ApiResponse.badRequest(res, 'progressPercent must be a number from 0 to 100');
+      return;
+    }
 
     const trip = await prisma.trip.findFirst({
       where: {
@@ -119,7 +123,7 @@ export const simulateTripStep = async (req: Request, res: Response, next: NextFu
       return;
     }
 
-    const pct = Math.max(0, Math.min(100, Number(progressPercent || 50))) / 100;
+    const pct = Math.max(0, Math.min(100, progressPercent)) / 100;
 
     const pLat = trip.booking.pickupLatitude;
     const pLng = trip.booking.pickupLongitude;
