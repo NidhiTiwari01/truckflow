@@ -22,13 +22,13 @@ const ENDPOINTS: ApiEndpoint[] = [
     description: 'Register a new Customer or Driver account',
     requiresAuth: false,
     sampleBody: {
-      name: 'Pooja Verma',
-      email: 'pooja.verma@example.com',
-      phone: '+919988112233',
-      password: 'Password@123',
+      name: 'Example User',
+      email: 'user@example.com',
+      phone: '0000000000',
+      password: 'replace-with-your-password',
       role: 'CUSTOMER',
-      businessName: 'Verma Global Trading',
-      city: 'Delhi',
+      businessName: 'Example Business',
+      city: 'Example City',
     },
   },
   {
@@ -38,8 +38,8 @@ const ENDPOINTS: ApiEndpoint[] = [
     description: 'Authenticate user & issue JWT Access & Refresh tokens',
     requiresAuth: false,
     sampleBody: {
-      email: 'admin@truckflow.com',
-      password: 'Admin@123',
+      email: 'admin@example.com',
+      password: 'replace-with-your-password',
     },
   },
   {
