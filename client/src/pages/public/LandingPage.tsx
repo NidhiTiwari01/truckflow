@@ -15,11 +15,9 @@ import {
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
 import { TRUCK_CATEGORIES } from '../../components/booking/TruckSelector';
-import { useAuth } from '../../contexts/AuthContext';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { quickDemoLogin } = useAuth();
   const [pickupCity, setPickupCity] = useState('New Delhi');
   const [dropCity, setDropCity] = useState('Noida Sector 62');
   const [selectedType, setSelectedType] = useState('Mini Truck');
@@ -54,7 +52,7 @@ export const LandingPage: React.FC = () => {
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-blue-50 border border-blue-200 text-brand-700 text-xs font-semibold">
                 <Truck className="w-3.5 h-3.5" />
-                <span>Commercial Freight & Fleet Dispatch Network</span>
+                <span>Logistics Booking Dashboard Prototype</span>
               </div>
 
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 tracking-tight leading-tight">
@@ -62,38 +60,8 @@ export const LandingPage: React.FC = () => {
               </h1>
 
               <p className="text-base text-slate-600 max-w-xl leading-relaxed">
-                Connect directly with verified truck owners and fleet operators. Instant quotes, live GPS cargo tracking, transparent pricing, and zero middleman markups.
+                Explore a prototype workflow for freight booking, fleet management, shipment status, and role-based dashboards.
               </p>
-
-              {/* Clean 1-Click Demo Login Box */}
-              <div className="p-4 bg-white rounded-xl border border-slate-200 shadow-sm max-w-xl space-y-2">
-                <span className="text-xs font-bold text-slate-700 block uppercase tracking-wide">
-                  1-Click Role Demonstrations:
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    onClick={() => quickDemoLogin('CUSTOMER')}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-800 hover:bg-slate-100 hover:border-slate-300 transition-colors flex items-center gap-1.5"
-                  >
-                    <span>Shipper / Customer</span>
-                    <ArrowRight className="w-3 h-3 text-slate-400" />
-                  </button>
-                  <button
-                    onClick={() => quickDemoLogin('DRIVER')}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-800 hover:bg-slate-100 hover:border-slate-300 transition-colors flex items-center gap-1.5"
-                  >
-                    <span>Truck Driver / Partner</span>
-                    <ArrowRight className="w-3 h-3 text-slate-400" />
-                  </button>
-                  <button
-                    onClick={() => quickDemoLogin('ADMIN')}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-800 hover:bg-slate-100 hover:border-slate-300 transition-colors flex items-center gap-1.5"
-                  >
-                    <span>Platform Admin</span>
-                    <ArrowRight className="w-3 h-3 text-slate-400" />
-                  </button>
-                </div>
-              </div>
 
               {/* Metrics */}
               <div className="grid grid-cols-3 gap-6 pt-4 border-t border-slate-200 max-w-lg">
