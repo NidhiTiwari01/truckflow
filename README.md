@@ -46,13 +46,19 @@ Requirements: Node.js 22 or later and npm.
    cd ..
    ```
 
-5. Start the development servers:
+5. Start the API and frontend in separate terminals:
 
+   **Terminal 1 — API:**
    ```bash
-   npm run dev
+   npm run dev:server
    ```
 
-The frontend runs at `http://localhost:5173`; the API runs at `http://localhost:5000`.
+   **Terminal 2 — frontend:**
+   ```bash
+   npm run dev:client
+   ```
+
+The frontend runs at `http://localhost:5173`; the API runs at `http://localhost:5000`. The root `npm run dev` command starts only the API server.
 
 ## Environment variables
 
@@ -81,3 +87,6 @@ This repository is a learning and portfolio prototype. Do not use it to handle r
 ### Running the app
 
 The root `npm run dev` command starts the API server. Start the frontend separately in a second terminal with `npm run dev:client` from the repository root. This avoids the extra `concurrently` development dependency.
+
+
+The root project intentionally has no runtime or development dependencies. Start the API and frontend with the separate commands above.
