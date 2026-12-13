@@ -14,6 +14,10 @@ export const createBooking = async (
 ) => {
   try {
     const customerId = req.user?.userId;
+    if (req.user?.role !== 'CUSTOMER') {
+      ApiResponse.forbidden(res, 'Only customer accounts can create bookings');
+      return;
+    }
     const validatedData = createBookingSchema.parse(req.body);
 
     // Calculate fare
@@ -34,9 +38,23 @@ export const createBooking = async (
         where: { id: vehicleId },
         include: { owner: true },
       });
-      if (selectedVehicle) {
-        driverId = selectedVehicle.ownerId;
+      if (!selectedVehicle || selectedVehicle.status !== 'AVAILABLE') {
+        ApiResponse.badRequest(res, 'Selected vehicle is unavailable');
+        return;
       }
+      const driverProfile = await prisma.driverProfile.findUnique({
+        where: { userId: selectedVehicle.ownerId },
+        select: { verificationStatus: true, availabilityStatus: true },
+      });
+      if (
+        !driverProfile ||
+        driverProfile.verificationStatus !== 'VERIFIED' ||
+        driverProfile.availabilityStatus !== 'AVAILABLE'
+      ) {
+        ApiResponse.badRequest(res, 'Selected vehicle owner is not an available verified driver');
+        return;
+      }
+      driverId = selectedVehicle.ownerId;
     } else {
       // Auto-assign first available verified driver with suitable vehicle type
       const matchedVehicle = await prisma.vehicle.findFirst({
@@ -62,6 +80,28 @@ export const createBooking = async (
     const bookingStatus = driverId ? 'CONFIRMED' : 'PENDING';
 
     const result = await prisma.$transaction(async (tx) => {
+      if (vehicleId && driverId) {
+        const vehicleClaim = await tx.vehicle.updateMany({
+          where: { id: vehicleId, ownerId: driverId, status: 'AVAILABLE' },
+          data: { status: 'ON_TRIP' },
+        });
+        if (vehicleClaim.count !== 1) {
+          throw new Error('BOOKING_VEHICLE_UNAVAILABLE');
+        }
+
+        const driverClaim = await tx.driverProfile.updateMany({
+          where: {
+            userId: driverId,
+            verificationStatus: 'VERIFIED',
+            availabilityStatus: 'AVAILABLE',
+          },
+          data: { availabilityStatus: 'BUSY' },
+        });
+        if (driverClaim.count !== 1) {
+          throw new Error('BOOKING_DRIVER_UNAVAILABLE');
+        }
+      }
+
       const booking = await tx.booking.create({
         data: {
           bookingNumber,
@@ -110,17 +150,10 @@ export const createBooking = async (
           amount: fare.totalAmount,
           currency: 'INR',
           paymentMethod: validatedData.paymentMethod,
-          status: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? 'PENDING' : 'PAID',
-          paidAt: validatedData.paymentMethod === 'CASH_ON_DELIVERY' ? null : new Date(),
+          status: 'PENDING',
+          paidAt: null,
         },
       });
-
-      if (vehicleId) {
-        await tx.vehicle.update({
-          where: { id: vehicleId },
-          data: { status: 'ON_TRIP' },
-        });
-      }
 
       return { booking, cargo, trip, payment };
     });
@@ -143,6 +176,10 @@ export const createBooking = async (
 
     ApiResponse.success(res, result, 'Booking created successfully', 201);
   } catch (error) {
+    if (error instanceof Error && ['BOOKING_VEHICLE_UNAVAILABLE', 'BOOKING_DRIVER_UNAVAILABLE'].includes(error.message)) {
+      ApiResponse.conflict(res, 'The selected vehicle or driver was just assigned. Please refresh and try again.');
+      return;
+    }
     next(error);
   }
 };
@@ -166,14 +203,31 @@ export const getMyBookings = async (
       orderBy: { createdAt: 'desc' },
       include: {
         cargo: true,
-        vehicle: true,
+        vehicle: {
+          select: {
+            id: true,
+            brand: true,
+            model: true,
+            vehicleType: true,
+            registrationNumber: true,
+            capacity: true,
+            status: true,
+            imageUrl: true,
+          },
+        },
         driver: {
           select: {
             id: true,
             name: true,
             phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+                verificationStatus: true,
+              },
+            },
           },
         },
         trip: true,
@@ -201,7 +255,18 @@ export const getBookingById = async (
       where: { id },
       include: {
         cargo: true,
-        vehicle: true,
+        vehicle: {
+          select: {
+            id: true,
+            brand: true,
+            model: true,
+            vehicleType: true,
+            registrationNumber: true,
+            capacity: true,
+            status: true,
+            imageUrl: true,
+          },
+        },
         customer: {
           select: {
             id: true,
@@ -209,7 +274,13 @@ export const getBookingById = async (
             email: true,
             phone: true,
             avatar: true,
-            customerProfile: true,
+            customerProfile: {
+              select: {
+                businessName: true,
+                city: true,
+                state: true,
+              },
+            },
           },
         },
         driver: {
@@ -219,7 +290,13 @@ export const getBookingById = async (
             email: true,
             phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+                verificationStatus: true,
+              },
+            },
           },
         },
         trip: true,
@@ -276,29 +353,52 @@ export const cancelBooking = async (
       ApiResponse.badRequest(res, 'Cannot cancel a booking that is in transit or delivered');
       return;
     }
+    if (booking.status === 'CANCELLED') {
+      ApiResponse.badRequest(res, 'Booking is already cancelled');
+      return;
+    }
 
     const updatedBooking = await prisma.$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: { id, status: booking.status },
         data: { status: 'CANCELLED' },
       });
+      if (claim.count !== 1) return null;
 
-      if (booking.vehicleId) {
-        await tx.vehicle.update({
-          where: { id: booking.vehicleId },
+      if (booking.vehicleId && booking.driverId) {
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: booking.driverId, status: 'ON_TRIP' },
           data: { status: 'AVAILABLE' },
         });
-      }
-
-      if (booking.status === 'CONFIRMED') {
-        await tx.payment.updateMany({
-          where: { bookingId: id, status: 'PAID' },
-          data: { status: 'REFUNDED' },
+        const otherActiveBooking = await tx.booking.findFirst({
+          where: {
+            id: { not: id },
+            driverId: booking.driverId,
+            status: { in: ['PENDING', 'CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+          },
+          select: { id: true },
         });
+
+        if (!otherActiveBooking) {
+          await tx.driverProfile.updateMany({
+            where: { userId: booking.driverId, availabilityStatus: 'BUSY' },
+            data: { availabilityStatus: 'AVAILABLE' },
+          });
+        }
       }
 
-      return updated;
+      await tx.payment.updateMany({
+        where: { bookingId: id, status: 'PAID' },
+        data: { status: 'REFUNDED' },
+      });
+
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!updatedBooking) {
+      ApiResponse.conflict(res, 'Booking state changed; refresh and try again');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
@@ -322,9 +422,15 @@ export const cancelBooking = async (
   }
 };
 
-export const trackPublicBooking = async (req: any, res: Response, next: NextFunction) => {
+export const trackPublicBooking = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
   try {
     const bookingNumber = (req.params.bookingNumber as string).toUpperCase();
+    const userId = req.user?.userId;
+    const userRole = req.user?.role;
 
     const booking = await prisma.booking.findUnique({
       where: { bookingNumber },
@@ -334,17 +440,33 @@ export const trackPublicBooking = async (req: any, res: Response, next: NextFunc
           select: {
             brand: true,
             model: true,
-            registrationNumber: true,
             vehicleType: true,
           },
         },
-        driver: { select: { name: true, phone: true } },
-        trip: true,
+        driver: { select: { name: true } },
+        trip: {
+          select: {
+            status: true,
+            distanceTravelled: true,
+            estimatedArrival: true,
+            currentLatitude: true,
+            currentLongitude: true,
+          },
+        },
       },
     });
 
     if (!booking) {
-      ApiResponse.notFound(res, `No booking found matching ${bookingNumber}`);
+      ApiResponse.notFound(res, 'Booking not found');
+      return;
+    }
+
+    if (
+      userRole !== 'ADMIN' &&
+      booking.customerId !== userId &&
+      booking.driverId !== userId
+    ) {
+      ApiResponse.forbidden(res, 'You are not authorized to track this booking');
       return;
     }
 

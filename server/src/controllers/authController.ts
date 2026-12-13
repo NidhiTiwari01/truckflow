@@ -293,7 +293,18 @@ export const updateProfile = async (
 
     const refreshed = await prisma.user.findUnique({
       where: { id: updatedUser.id },
-      include: { customerProfile: true, driverProfile: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        avatar: true,
+        isActive: true,
+        createdAt: true,
+        customerProfile: true,
+        driverProfile: true,
+      },
     });
 
     ApiResponse.success(res, refreshed, 'Profile updated successfully');

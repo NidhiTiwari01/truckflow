@@ -32,4 +32,8 @@ export class ApiResponse {
   static notFound(res: Response, message = 'Resource not found') {
     return this.error(res, message, 404);
   }
+
+  static conflict(res: Response, message = 'Resource state conflict') {
+    return this.error(res, message, 409);
+  }
 }

@@ -3,7 +3,7 @@
 
 > **"Making Goods Transportation as Simple as Booking a Ride."**
 
-TruckFlow is a production-grade, full-stack logistics and digital truck dispatch platform connecting **Cargo Shippers (Customers)**, **Truck Owners / Commercial Drivers**, and **Operations Administrators**.
+TruckFlow is a portfolio/demo full-stack logistics and digital truck dispatch application connecting **Cargo Shippers (Customers)**, **Truck Owners / Commercial Drivers**, and **Operations Administrators**.
 
 ---
 
@@ -13,14 +13,14 @@ TruckFlow is a production-grade, full-stack logistics and digital truck dispatch
 - **Framework**: React 18 + Vite + TypeScript
 - **Styling**: Tailwind CSS (custom modern dark/sapphire/emerald logistics theme)
 - **Routing**: React Router 6 (nested role-based dashboard layouts & route guards)
-- **State & Data Fetching**: TanStack Query (React Query) + Axios with automatic JWT interceptors & token rotation
+- **State & Data Fetching**: TanStack Query (React Query) + Axios with JWT access-token handling
 - **Telemetry & Charts**: Interactive SVG Vector Route Visualizer + Recharts
 - **Icons & Animation**: Lucide React + Framer Motion
 
 ### Backend
 - **Runtime**: Node.js + Express.js + TypeScript
 - **Database & ORM**: PostgreSQL-ready architecture using Prisma ORM (relational models, constraints, and indexes)
-- **Authentication**: JWT authentication with short-lived access tokens (15m) and long-lived refresh tokens (7d), bcrypt password hashing, and role-based access control (RBAC).
+- **Authentication**: JWT authentication with short-lived access tokens (15m) and refresh tokens (7d), bcrypt password hashing, and role-based access control (RBAC). Refresh tokens are stateless in this demo and are not individually revocable.
 - **Validation**: Zod schema validators
 - **Payment Gateway**: Mock payment service simulating Razorpay / Stripe checkout sessions, webhooks, and verification
 - **Auditing**: Immutable audit trail logging all privileged administrative interventions
@@ -48,7 +48,13 @@ To test all user journeys immediately, the login screen includes a **1-Click Dem
 - **Node.js**: v18+ (tested on Node v24)
 - **NPM**: v9+
 
-### 2. Zero-Setup Local Execution
+### 2. Local Demo Execution
+
+> **Demo only:** the seed script deletes existing records in the configured database before inserting sample data. Run it only against a disposable local development database. Demo credentials are public test credentials and must never be reused in production.
+
+Payments are simulated only. There is no payment-provider integration; payment verification is disabled and payment records remain pending. Booking tracking and trip-location endpoints require authentication.
+
+
 Both backend and frontend can be launched concurrently from the root directory:
 
 ```bash
@@ -62,7 +68,7 @@ npm run seed
 npm run dev
 ```
 
-The application will be accessible at:
+The application will be accessible locally at:
 - **Web App**: `http://localhost:5173`
 - **REST API & Docs**: `http://localhost:5000/api/docs`
 - **API Health**: `http://localhost:5000/health`
@@ -107,8 +113,8 @@ To point TruckFlow to a local PostgreSQL instance, Supabase, Neon, or AWS RDS:
 ### Authentication (`/api/auth`)
 - `POST /api/auth/register`: Onboard new Customer or Driver
 - `POST /api/auth/login`: Issue JWT Access Token (15m) and Refresh Token (7d)
-- `POST /api/auth/refresh`: Rotate and issue fresh access token
-- `POST /api/auth/logout`: Revoke session
+- `POST /api/auth/refresh`: Validate a refresh token and issue a new access token (refresh-token rotation/revocation is not implemented)
+- `POST /api/auth/logout`: Client-side logout response only; server-side token revocation is not implemented
 - `GET  /api/auth/me`: Fetch authenticated user profile
 - `PUT  /api/auth/profile`: Update contact and business details
 - `PUT  /api/auth/change-password`: Update password
@@ -121,7 +127,7 @@ To point TruckFlow to a local PostgreSQL instance, Supabase, Neon, or AWS RDS:
 - `GET  /api/bookings/my`: List customer consignments
 - `GET  /api/bookings/:id`: Booking details with telemetry, carrier, and invoice
 - `PUT  /api/bookings/:id/cancel`: Cancel eligible booking
-- `GET  /api/bookings/track/:bookingNumber`: Public tracking search
+- `GET  /api/bookings/track/:bookingNumber`: Authenticated booking-participant tracking
 
 ### Driver Portal (`/api/driver`)
 - `GET    /api/driver/dashboard`: Driver KPIs, duty status, and active load
@@ -151,8 +157,8 @@ To point TruckFlow to a local PostgreSQL instance, Supabase, Neon, or AWS RDS:
 ### Payments & Tracking (`/api/payments`, `/api/trips`)
 - `GET  /api/payments/my`: Customer payment history & receipts
 - `POST /api/payments/checkout`: Mock payment session creation
-- `POST /api/payments/verify`: Gateway callback & booking confirmation
-- `GET  /api/trips/:id/location`: Public telemetry endpoint
+- `POST /api/payments/verify`: Disabled until a real provider integration and server-side signature verification are implemented
+- `GET  /api/trips/:id/location`: Authenticated booking-participant telemetry endpoint
 - `POST /api/trips/:id/simulate-step`: Interactive GPS waypoint simulator (0-100%)
 
 ---
@@ -189,7 +195,7 @@ TRUCKFLOW/
 └── README.md
 ```
 
-TruckFlow is designed for enterprise resilience, scale, and rapid deployment.
+TruckFlow is an educational portfolio project. It is not production-ready and must not be used to process real payments or sensitive live shipment data.
 
 # Truck-booking-dashboard
 Truck and heavy vehicle booking platform dashboard

@@ -34,14 +34,26 @@ export const getAvailableTrucks = async (req: Request, res: Response, next: Next
 
     const trucks = await prisma.vehicle.findMany({
       where,
-      include: {
+      select: {
+        id: true,
+        vehicleType: true,
+        brand: true,
+        model: true,
+        manufacturingYear: true,
+        capacity: true,
+        fuelType: true,
+        status: true,
+        imageUrl: true,
         owner: {
           select: {
-            id: true,
             name: true,
-            phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+              },
+            },
           },
         },
       },
@@ -60,14 +72,26 @@ export const getTruckById = async (req: Request, res: Response, next: NextFuncti
 
     const truck = await prisma.vehicle.findUnique({
       where: { id },
-      include: {
+      select: {
+        id: true,
+        vehicleType: true,
+        brand: true,
+        model: true,
+        manufacturingYear: true,
+        capacity: true,
+        fuelType: true,
+        status: true,
+        imageUrl: true,
         owner: {
           select: {
-            id: true,
             name: true,
-            phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+              },
+            },
           },
         },
       },

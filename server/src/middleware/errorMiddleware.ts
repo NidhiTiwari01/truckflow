@@ -11,7 +11,7 @@ export const errorHandler = (
   console.error('[Error Middleware]:', err);
 
   if (err instanceof ZodError) {
-    const formattedErrors = err.errors.map((e) => ({
+    const formattedErrors = err.issues.map((e) => ({
       field: e.path.join('.'),
       message: e.message,
     }));
@@ -30,9 +30,12 @@ export const errorHandler = (
     }
   }
 
+  const statusCode = Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode < 500
+    ? err.statusCode
+    : 500;
   ApiResponse.error(
     res,
-    err.message || 'An unexpected internal server error occurred',
-    err.statusCode || 500
+    statusCode === 500 ? 'An unexpected internal server error occurred' : err.message,
+    statusCode
   );
 };

@@ -135,35 +135,59 @@ export const acceptBookingRequest = async (
       return;
     }
 
-    const booking = await prisma.booking.findUnique({ where: { id } });
-    if (!booking || (booking.status !== 'PENDING' && booking.driverId !== userId)) {
-      ApiResponse.badRequest(res, 'Booking is no longer available to accept');
-      return;
-    }
-
     const updated = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      // Claim the booking only if it is still unassigned and pending. This
+      // conditional write prevents two drivers accepting the same request.
+      const bookingClaim = await tx.booking.updateMany({
+        where: { id, status: 'PENDING', driverId: null },
         data: {
           driverId: userId,
           vehicleId: vehicle.id,
           status: 'DRIVER_ASSIGNED',
         },
-        include: { customer: true, cargo: true, trip: true },
       });
 
-      await tx.vehicle.update({
-        where: { id: vehicle.id },
+      if (bookingClaim.count !== 1) {
+        return null;
+      }
+
+      // A driver can hold only one active assignment. Claim availability
+      // conditionally so concurrent accepts cannot assign multiple bookings.
+      const driverClaim = await tx.driverProfile.updateMany({
+        where: { userId, verificationStatus: 'VERIFIED', availabilityStatus: 'AVAILABLE' },
+        data: { availabilityStatus: 'BUSY' },
+      });
+      if (driverClaim.count !== 1) {
+        throw new Error('DRIVER_NO_LONGER_AVAILABLE');
+      }
+
+      // Reserve the selected vehicle in the same transaction. If it was
+      // claimed elsewhere, throw so the booking claim is rolled back too.
+      const vehicleClaim = await tx.vehicle.updateMany({
+        where: { id: vehicle.id, ownerId: userId, status: 'AVAILABLE' },
         data: { status: 'ON_TRIP' },
       });
 
-      await tx.driverProfile.update({
-        where: { userId },
-        data: { availabilityStatus: 'BUSY' },
-      });
+      if (vehicleClaim.count !== 1) {
+        throw new Error('VEHICLE_NO_LONGER_AVAILABLE');
+      }
 
-      return b;
+      return tx.booking.findUnique({
+        where: { id },
+        include: {
+          customer: {
+            select: { id: true, name: true, email: true, phone: true, avatar: true },
+          },
+          cargo: true,
+          trip: true,
+        },
+      });
     });
+
+    if (!updated) {
+      ApiResponse.conflict(res, 'Booking is no longer available to accept');
+      return;
+    }
 
     await createNotification(
       updated.customerId,
@@ -174,6 +198,14 @@ export const acceptBookingRequest = async (
 
     ApiResponse.success(res, updated, 'Booking request accepted');
   } catch (error) {
+    if (error instanceof Error && error.message === 'VEHICLE_NO_LONGER_AVAILABLE') {
+      ApiResponse.conflict(res, 'Selected vehicle is no longer available');
+      return;
+    }
+    if (error instanceof Error && error.message === 'DRIVER_NO_LONGER_AVAILABLE') {
+      ApiResponse.conflict(res, 'You already have an active assignment or are no longer available');
+      return;
+    }
     next(error);
   }
 };
@@ -187,20 +219,49 @@ export const rejectBookingRequest = async (
     const id = req.params.id as string;
     const userId = req.user?.userId;
 
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findFirst({
+      where: { id, driverId: userId, status: 'DRIVER_ASSIGNED' },
+      select: { id: true, vehicleId: true },
+    });
     if (!booking) {
-      ApiResponse.notFound(res, 'Booking not found');
+      ApiResponse.notFound(res, 'Assigned booking request not found');
       return;
     }
 
-    if (booking.driverId === userId) {
-      await prisma.booking.update({
-        where: { id },
-        data: {
-          driverId: null,
-          status: 'PENDING',
-        },
+    const rejected = await prisma.$transaction(async (tx) => {
+      const claim = await tx.booking.updateMany({
+        where: { id, driverId: userId, status: 'DRIVER_ASSIGNED' },
+        data: { driverId: null, vehicleId: null, status: 'PENDING' },
       });
+      if (claim.count !== 1) return false;
+
+      if (booking.vehicleId) {
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: userId, status: 'ON_TRIP' },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      const remainingActiveBooking = await tx.booking.findFirst({
+        where: {
+          driverId: userId,
+          status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+        },
+        select: { id: true },
+      });
+
+      if (!remainingActiveBooking) {
+        await tx.driverProfile.updateMany({
+          where: { userId, availabilityStatus: 'BUSY' },
+          data: { availabilityStatus: 'AVAILABLE' },
+        });
+      }
+      return true;
+    });
+
+    if (!rejected) {
+      ApiResponse.conflict(res, 'Booking state changed; refresh and try again');
+      return;
     }
 
     ApiResponse.success(res, null, 'Booking request rejected');
@@ -293,24 +354,39 @@ export const startDriverTrip = async (
       return;
     }
 
+    if (!['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED'].includes(booking.status)) {
+      ApiResponse.badRequest(res, 'Trip cannot be started from its current booking status');
+      return;
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: {
+          id,
+          driverId: userId,
+          status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED'] },
+        },
         data: { status: 'IN_TRANSIT' },
       });
+      if (claim.count !== 1) return null;
 
       if (booking.trip) {
-        await tx.trip.update({
-          where: { id: booking.trip.id },
+        await tx.trip.updateMany({
+          where: { id: booking.trip.id, status: { notIn: ['COMPLETED', 'DELIVERED'] } },
           data: {
-            startedAt: new Date(),
+            startedAt: booking.trip.startedAt || new Date(),
             status: 'IN_TRANSIT',
           },
         });
       }
 
-      return b;
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!updated) {
+      ApiResponse.conflict(res, 'Trip state changed; refresh and try again');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
@@ -344,15 +420,21 @@ export const completeDriverTrip = async (
       return;
     }
 
+    if (booking.status !== 'IN_TRANSIT') {
+      ApiResponse.badRequest(res, 'Only an in-transit trip can be completed');
+      return;
+    }
+
     const completed = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: { id, driverId: userId, status: 'IN_TRANSIT' },
         data: { status: 'DELIVERED' },
       });
+      if (claim.count !== 1) return null;
 
       if (booking.trip) {
-        await tx.trip.update({
-          where: { id: booking.trip.id },
+        await tx.trip.updateMany({
+          where: { id: booking.trip.id, status: { notIn: ['COMPLETED', 'DELIVERED'] } },
           data: {
             completedAt: new Date(),
             status: 'COMPLETED',
@@ -364,8 +446,8 @@ export const completeDriverTrip = async (
       }
 
       if (booking.vehicleId) {
-        await tx.vehicle.update({
-          where: { id: booking.vehicleId },
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: userId },
           data: { status: 'AVAILABLE' },
         });
       }
@@ -378,8 +460,13 @@ export const completeDriverTrip = async (
         },
       });
 
-      return b;
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!completed) {
+      ApiResponse.conflict(res, 'Trip state changed; refresh before completing');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
@@ -403,13 +490,30 @@ export const updateDriverLocation = async (
     const userId = req.user?.userId;
     const { latitude, longitude, tripId } = updateLocationSchema.parse(req.body);
 
-    await prisma.driverProfile.update({
-      where: { userId },
-      data: {
-        currentLatitude: latitude,
-        currentLongitude: longitude,
-      },
-    });
+    if (tripId && req.user?.role !== 'ADMIN') {
+      const assignedTrip = await prisma.trip.findFirst({
+        where: {
+          id: tripId,
+          booking: { is: { driverId: userId } },
+        },
+        select: { id: true },
+      });
+
+      if (!assignedTrip) {
+        ApiResponse.forbidden(res, 'You are not authorized to update this trip location');
+        return;
+      }
+    }
+
+    if (req.user?.role === 'DRIVER') {
+      await prisma.driverProfile.update({
+        where: { userId },
+        data: {
+          currentLatitude: latitude,
+          currentLongitude: longitude,
+        },
+      });
+    }
 
     if (tripId) {
       await prisma.trip.update({
@@ -435,6 +539,18 @@ export const updateAvailability = async (
   try {
     const userId = req.user?.userId;
     const { availabilityStatus } = updateAvailabilitySchema.parse(req.body);
+
+    const activeAssignment = await prisma.booking.findFirst({
+      where: {
+        driverId: userId,
+        status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+      },
+      select: { id: true },
+    });
+    if (activeAssignment && availabilityStatus !== 'BUSY') {
+      ApiResponse.conflict(res, 'Availability cannot be changed while you have an active booking');
+      return;
+    }
 
     const updated = await prisma.driverProfile.update({
       where: { userId },
