@@ -76,3 +76,8 @@ README.md
 ```
 
 This repository is a learning and portfolio prototype. Do not use it to handle real customer information, live shipment tracking, identity documents, or payments.
+
+
+### Running the app
+
+The root `npm run dev` command starts the API server. Start the frontend separately in a second terminal with `npm run dev:client` from the repository root. This avoids the extra `concurrently` development dependency.
