@@ -135,35 +135,48 @@ export const acceptBookingRequest = async (
       return;
     }
 
-    const booking = await prisma.booking.findUnique({ where: { id } });
-    if (!booking || (booking.status !== 'PENDING' && booking.driverId !== userId)) {
-      ApiResponse.badRequest(res, 'Booking is no longer available to accept');
-      return;
-    }
-
     const updated = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      // Claim the booking only if it is still unassigned and pending. This
+      // conditional write prevents two drivers accepting the same request.
+      const bookingClaim = await tx.booking.updateMany({
+        where: { id, status: 'PENDING', driverId: null },
         data: {
           driverId: userId,
           vehicleId: vehicle.id,
           status: 'DRIVER_ASSIGNED',
         },
-        include: { customer: true, cargo: true, trip: true },
       });
 
-      await tx.vehicle.update({
-        where: { id: vehicle.id },
+      if (bookingClaim.count !== 1) {
+        return null;
+      }
+
+      // Reserve the selected vehicle in the same transaction. If it was
+      // claimed elsewhere, throw so the booking claim is rolled back too.
+      const vehicleClaim = await tx.vehicle.updateMany({
+        where: { id: vehicle.id, ownerId: userId, status: 'AVAILABLE' },
         data: { status: 'ON_TRIP' },
       });
+
+      if (vehicleClaim.count !== 1) {
+        throw new Error('VEHICLE_NO_LONGER_AVAILABLE');
+      }
 
       await tx.driverProfile.update({
         where: { userId },
         data: { availabilityStatus: 'BUSY' },
       });
 
-      return b;
+      return tx.booking.findUnique({
+        where: { id },
+        include: { customer: true, cargo: true, trip: true },
+      });
     });
+
+    if (!updated) {
+      ApiResponse.conflict(res, 'Booking is no longer available to accept');
+      return;
+    }
 
     await createNotification(
       updated.customerId,
@@ -174,6 +187,10 @@ export const acceptBookingRequest = async (
 
     ApiResponse.success(res, updated, 'Booking request accepted');
   } catch (error) {
+    if (error instanceof Error && error.message === 'VEHICLE_NO_LONGER_AVAILABLE') {
+      ApiResponse.conflict(res, 'Selected vehicle is no longer available');
+      return;
+    }
     next(error);
   }
 };
@@ -293,24 +310,39 @@ export const startDriverTrip = async (
       return;
     }
 
+    if (!['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED'].includes(booking.status)) {
+      ApiResponse.badRequest(res, 'Trip cannot be started from its current booking status');
+      return;
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: {
+          id,
+          driverId: userId,
+          status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED'] },
+        },
         data: { status: 'IN_TRANSIT' },
       });
+      if (claim.count !== 1) return null;
 
       if (booking.trip) {
-        await tx.trip.update({
-          where: { id: booking.trip.id },
+        await tx.trip.updateMany({
+          where: { id: booking.trip.id, status: { notIn: ['COMPLETED', 'DELIVERED'] } },
           data: {
-            startedAt: new Date(),
+            startedAt: booking.trip.startedAt || new Date(),
             status: 'IN_TRANSIT',
           },
         });
       }
 
-      return b;
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!updated) {
+      ApiResponse.conflict(res, 'Trip state changed; refresh and try again');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
@@ -344,15 +376,21 @@ export const completeDriverTrip = async (
       return;
     }
 
+    if (booking.status !== 'IN_TRANSIT') {
+      ApiResponse.badRequest(res, 'Only an in-transit trip can be completed');
+      return;
+    }
+
     const completed = await prisma.$transaction(async (tx) => {
-      const b = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: { id, driverId: userId, status: 'IN_TRANSIT' },
         data: { status: 'DELIVERED' },
       });
+      if (claim.count !== 1) return null;
 
       if (booking.trip) {
-        await tx.trip.update({
-          where: { id: booking.trip.id },
+        await tx.trip.updateMany({
+          where: { id: booking.trip.id, status: { notIn: ['COMPLETED', 'DELIVERED'] } },
           data: {
             completedAt: new Date(),
             status: 'COMPLETED',
@@ -364,8 +402,8 @@ export const completeDriverTrip = async (
       }
 
       if (booking.vehicleId) {
-        await tx.vehicle.update({
-          where: { id: booking.vehicleId },
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: userId },
           data: { status: 'AVAILABLE' },
         });
       }
@@ -378,8 +416,13 @@ export const completeDriverTrip = async (
         },
       });
 
-      return b;
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!completed) {
+      ApiResponse.conflict(res, 'Trip state changed; refresh before completing');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
