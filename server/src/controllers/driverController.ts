@@ -210,20 +210,39 @@ export const rejectBookingRequest = async (
     const id = req.params.id as string;
     const userId = req.user?.userId;
 
-    const booking = await prisma.booking.findUnique({ where: { id } });
+    const booking = await prisma.booking.findFirst({
+      where: { id, driverId: userId, status: 'DRIVER_ASSIGNED' },
+      select: { id: true, vehicleId: true },
+    });
     if (!booking) {
-      ApiResponse.notFound(res, 'Booking not found');
+      ApiResponse.notFound(res, 'Assigned booking request not found');
       return;
     }
 
-    if (booking.driverId === userId) {
-      await prisma.booking.update({
-        where: { id },
-        data: {
-          driverId: null,
-          status: 'PENDING',
-        },
+    const rejected = await prisma.$transaction(async (tx) => {
+      const claim = await tx.booking.updateMany({
+        where: { id, driverId: userId, status: 'DRIVER_ASSIGNED' },
+        data: { driverId: null, vehicleId: null, status: 'PENDING' },
       });
+      if (claim.count !== 1) return false;
+
+      if (booking.vehicleId) {
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: userId, status: 'ON_TRIP' },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      await tx.driverProfile.updateMany({
+        where: { userId, availabilityStatus: 'BUSY' },
+        data: { availabilityStatus: 'AVAILABLE' },
+      });
+      return true;
+    });
+
+    if (!rejected) {
+      ApiResponse.conflict(res, 'Booking state changed; refresh and try again');
+      return;
     }
 
     ApiResponse.success(res, null, 'Booking request rejected');
