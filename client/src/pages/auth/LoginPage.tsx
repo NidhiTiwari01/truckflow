@@ -28,21 +28,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleDemoClick = async (demoRole: 'ADMIN' | 'DRIVER' | 'CUSTOMER' | 'PENDING_DRIVER') => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await quickDemoLogin(demoRole);
-      if (demoRole === 'ADMIN') navigate('/admin');
-      else if (demoRole === 'DRIVER' || demoRole === 'PENDING_DRIVER') navigate('/driver');
-      else navigate('/customer');
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Demo login failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
@@ -64,47 +49,6 @@ export const LoginPage: React.FC = () => {
       </div>
 
       <div className="mt-6 sm:mx-auto sm:w-full sm:max-w-md">
-        {/* Fast 1-Click Demo Bar (Clean Light Style) */}
-        <div className="mb-4 bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-          <span className="text-xs font-bold text-slate-700 block uppercase tracking-wide mb-2">
-            1-Click Demo Accounts:
-          </span>
-          <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => handleDemoClick('CUSTOMER')}
-              className="p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-left transition-colors"
-            >
-              <span className="block font-bold">Shipper / Customer</span>
-              <span className="block text-[11px] text-slate-500 font-normal">john.customer@example.com</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoClick('DRIVER')}
-              className="p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-left transition-colors"
-            >
-              <span className="block font-bold">Verified Driver (4.9★)</span>
-              <span className="block text-[11px] text-slate-500 font-normal">rajesh.kumar@truckflow.com</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoClick('ADMIN')}
-              className="p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-left transition-colors"
-            >
-              <span className="block font-bold">Administrator</span>
-              <span className="block text-[11px] text-slate-500 font-normal">admin@truckflow.com</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoClick('PENDING_DRIVER')}
-              className="p-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-left transition-colors"
-            >
-              <span className="block font-bold">Pending Driver</span>
-              <span className="block text-[11px] text-slate-500 font-normal">vikram.sharma@truckflow.com</span>
-            </button>
-          </div>
-        </div>
-
         {/* Regular Login Form */}
         <div className="bg-white py-8 px-6 shadow-sm rounded-2xl sm:px-10 border border-slate-200">
           {error && (
