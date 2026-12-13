@@ -37,11 +37,14 @@ export const getAvailableTrucks = async (req: Request, res: Response, next: Next
       include: {
         owner: {
           select: {
-            id: true,
             name: true,
-            phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+              },
+            },
           },
         },
       },
@@ -63,11 +66,14 @@ export const getTruckById = async (req: Request, res: Response, next: NextFuncti
       include: {
         owner: {
           select: {
-            id: true,
             name: true,
-            phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+              },
+            },
           },
         },
       },
