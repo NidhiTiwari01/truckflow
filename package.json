@@ -4,7 +4,7 @@
   "private": true,
   "description": "TruckFlow - Digital Truck Booking & Fleet Management Platform",
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "dev": "npm run dev:server",
     "start": "npm run dev",
     "dev:server": "cd server && npm run dev",
     "dev:client": "cd client && npm run dev",
@@ -12,8 +12,5 @@
     "build:server": "cd server && npm run build",
     "build:client": "cd client && npm run build",
     "install:all": "npm install && cd server && npm install && cd ../client && npm install"
-  },
-  "devDependencies": {
-    "concurrently": "^9.1.2"
   }
 }
