@@ -4,6 +4,10 @@ import bcrypt from 'bcryptjs';
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Database seeding is disabled in production.');
+  }
+
   console.log('🌱 Starting TruckFlow database seed...');
 
   // Clean existing tables in reverse order of foreign key dependency
