@@ -2,7 +2,7 @@
   "name": "truckflow",
   "version": "1.0.0",
   "private": true,
-  "description": "TruckFlow - Digital Truck Booking & Fleet Management Platform",
+  "description": "Student portfolio prototype for truck-booking and fleet-management workflows",
   "scripts": {
     "dev": "npm run dev:server",
     "start": "npm run dev",
