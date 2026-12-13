@@ -1,30 +1,30 @@
 # TruckFlow
 
-TruckFlow is an educational full-stack logistics booking dashboard prototype. It demonstrates role-based customer, driver, and administrator workflows.
+TruckFlow is a student portfolio prototype exploring a truck-booking and fleet-management dashboard. It demonstrates sample customer, driver, and administrator workflows using a React frontend and a Node.js API.
 
-> **Status:** Portfolio/demo project. It is not a production logistics service.
+> **Project status:** This is an educational demo, not a live service. It has never been deployed and has had no real users. No real bookings, payments, identity checks, or live shipment tracking are provided. It is not intended for production use.
 
 ## Technology
 
 - **Frontend:** React 18, Vite, TypeScript, Tailwind CSS
 - **Backend:** Node.js, Express, TypeScript
 - **Data layer:** Prisma ORM with SQLite for local development
-- **Authentication:** JWT and bcrypt password hashing
+- **Authentication demo:** JWT and bcrypt password hashing
 - **Validation:** Zod
 
-## Features represented
+## Prototype workflows
 
-- Customer registration, login, and booking workflows
+- Sample customer registration, login, and booking screens
 - Driver dashboard, vehicle management, and trip workflow
-- Administrator dashboard and driver verification interface
-- Fare estimation and shipment status views
+- Administrator dashboard and driver-verification demonstration
+- Fare estimation and shipment-status views
 - Simulated trip progress and mock payment screens
 
-These are prototype workflows. The map progress is simulated, not live GPS. Payments are not processed by a payment provider; payment records are demo data. Driver verification is a demonstration workflow, not a real compliance check.
+All displayed workflows and records are for demonstration. Map progress is simulated, not live GPS. Payments are mock screens/data only; no payment provider is connected. Driver verification is not a real compliance check.
 
-## Local setup
+## Local development (optional)
 
-Requirements: Node.js 22 or later and npm.
+The project is not hosted. If you want to inspect it locally, requirements are Node.js 22 or later and npm.
 
 1. Clone the repository.
 2. Install dependencies:
@@ -36,7 +36,7 @@ Requirements: Node.js 22 or later and npm.
    cd ..
    ```
 
-3. Create `server/.env` using `server/.env.example` as a template. Set unique, locally generated values for `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`. Do not commit `.env`.
+3. Create `server/.env` from `server/.env.example`. Use locally generated values for `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET`. Never commit a real `.env` file.
 4. Generate the Prisma client and create the local SQLite database:
 
    ```bash
@@ -48,45 +48,35 @@ Requirements: Node.js 22 or later and npm.
 
 5. Start the API and frontend in separate terminals:
 
-   **Terminal 1 — API:**
+   **Terminal 1 — API**
    ```bash
    npm run dev:server
    ```
 
-   **Terminal 2 — frontend:**
+   **Terminal 2 — frontend**
    ```bash
    npm run dev:client
    ```
 
-The frontend runs at `http://localhost:5173`; the API runs at `http://localhost:5000`. The root `npm run dev` command starts only the API server.
+The API uses `http://localhost:5000` and the frontend uses `http://localhost:5173`. The root `npm run dev` command starts only the API.
 
-## Environment variables
+## Environment and security notes
 
-See `server/.env.example`. Keep real credentials, database URLs, and signing keys in your untracked local `.env` file or deployment secret manager. Never use example values as production secrets.
-
-## Security and demo limitations
-
+- See `server/.env.example` for required local environment-variable names.
+- Keep real credentials, database URLs, and signing keys out of Git.
 - JWT refresh tokens are stateless in this prototype and are not individually revocable.
-- Logout is client-side; it does not revoke an already-issued token.
+- Logout is client-side and does not revoke an already-issued token.
 - Payment processing and provider-side signature verification are not implemented.
-- Trip progress is simulated; no live GPS integration is provided.
-- The CI workflow verifies TypeScript/application builds. It is not a full security audit or end-to-end test suite.
+- Trip progress is simulated; there is no live GPS integration.
+- CI checks TypeScript/application builds. A successful build is not a full security audit or end-to-end test.
+
+Do not use this project to handle real customer information, identity documents, shipments, or payments.
 
 ## Project structure
 
 ```text
 client/       React + Vite frontend
 server/       Express API and Prisma data layer
-.github/      GitHub Actions CI workflow
+.github/      GitHub Actions workflows
 README.md
 ```
-
-This repository is a learning and portfolio prototype. Do not use it to handle real customer information, live shipment tracking, identity documents, or payments.
-
-
-### Running the app
-
-The root `npm run dev` command starts the API server. Start the frontend separately in a second terminal with `npm run dev:client` from the repository root. This avoids the extra `concurrently` development dependency.
-
-
-The root project intentionally has no runtime or development dependencies. Start the API and frontend with the separate commands above.
