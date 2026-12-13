@@ -10,7 +10,6 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   register: (userData: any) => Promise<void>;
   logout: () => void;
-  quickDemoLogin: (targetRole: 'ADMIN' | 'DRIVER' | 'CUSTOMER' | 'PENDING_DRIVER') => Promise<void>;
   refreshUserProfile: () => Promise<void>;
 }
 
@@ -84,16 +83,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     window.location.href = '/login';
   };
 
-  const quickDemoLogin = async (targetRole: 'ADMIN' | 'DRIVER' | 'CUSTOMER' | 'PENDING_DRIVER') => {
-    const creds: Record<string, { email: string; pass: string }> = {
-      ADMIN: { email: 'admin@truckflow.com', pass: 'Admin@123' },
-      DRIVER: { email: 'rajesh.kumar@truckflow.com', pass: 'Driver@123' },
-      CUSTOMER: { email: 'john.customer@example.com', pass: 'Customer@123' },
-      PENDING_DRIVER: { email: 'vikram.sharma@truckflow.com', pass: 'Driver@123' },
-    };
-    const { email, pass } = creds[targetRole];
-    await login(email, pass);
-  };
+
 
   const refreshUserProfile = async () => {
     await fetchProfile();
@@ -109,7 +99,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         register,
         logout,
-        quickDemoLogin,
         refreshUserProfile,
       }}
     >
