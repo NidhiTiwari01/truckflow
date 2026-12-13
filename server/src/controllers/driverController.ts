@@ -151,6 +151,16 @@ export const acceptBookingRequest = async (
         return null;
       }
 
+      // A driver can hold only one active assignment. Claim availability
+      // conditionally so concurrent accepts cannot assign multiple bookings.
+      const driverClaim = await tx.driverProfile.updateMany({
+        where: { userId, verificationStatus: 'VERIFIED', availabilityStatus: 'AVAILABLE' },
+        data: { availabilityStatus: 'BUSY' },
+      });
+      if (driverClaim.count !== 1) {
+        throw new Error('DRIVER_NO_LONGER_AVAILABLE');
+      }
+
       // Reserve the selected vehicle in the same transaction. If it was
       // claimed elsewhere, throw so the booking claim is rolled back too.
       const vehicleClaim = await tx.vehicle.updateMany({
@@ -161,11 +171,6 @@ export const acceptBookingRequest = async (
       if (vehicleClaim.count !== 1) {
         throw new Error('VEHICLE_NO_LONGER_AVAILABLE');
       }
-
-      await tx.driverProfile.update({
-        where: { userId },
-        data: { availabilityStatus: 'BUSY' },
-      });
 
       return tx.booking.findUnique({
         where: { id },
@@ -195,6 +200,10 @@ export const acceptBookingRequest = async (
   } catch (error) {
     if (error instanceof Error && error.message === 'VEHICLE_NO_LONGER_AVAILABLE') {
       ApiResponse.conflict(res, 'Selected vehicle is no longer available');
+      return;
+    }
+    if (error instanceof Error && error.message === 'DRIVER_NO_LONGER_AVAILABLE') {
+      ApiResponse.conflict(res, 'You already have an active assignment or are no longer available');
       return;
     }
     next(error);
