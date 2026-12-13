@@ -46,14 +46,7 @@ Requirements: Node.js 22 or later and npm.
    cd ..
    ```
 
-5. Optional: populate a disposable local database with synthetic demo records:
-
-   ```bash
-   npm run seed
-   ```
-
-   **Warning:** The seed script clears existing records in the configured database before inserting demo data. Use only a disposable local database. Never point it at production or valuable data.
-6. Start the development servers:
+5. Start the development servers:
 
    ```bash
    npm run dev
@@ -67,7 +60,6 @@ See `server/.env.example`. Keep real credentials, database URLs, and signing key
 
 ## Security and demo limitations
 
-- Demo accounts and seeded records are for local evaluation only. Change or remove demo credentials before using a shared deployment.
 - JWT refresh tokens are stateless in this prototype and are not individually revocable.
 - Logout is client-side; it does not revoke an already-issued token.
 - Payment processing and provider-side signature verification are not implemented.
@@ -82,11 +74,5 @@ server/       Express API and Prisma data layer
 .github/      GitHub Actions CI workflow
 README.md
 ```
-
-## License
-
-No open-source license is currently included. Unless a license is added by the copyright holder, the code is provided without an express license to reuse, modify, or redistribute it.
-
----
 
 This repository is a learning and portfolio prototype. Do not use it to handle real customer information, live shipment tracking, identity documents, or payments.
