@@ -80,6 +80,28 @@ export const createBooking = async (
     const bookingStatus = driverId ? 'CONFIRMED' : 'PENDING';
 
     const result = await prisma.$transaction(async (tx) => {
+      if (vehicleId && driverId) {
+        const vehicleClaim = await tx.vehicle.updateMany({
+          where: { id: vehicleId, ownerId: driverId, status: 'AVAILABLE' },
+          data: { status: 'ON_TRIP' },
+        });
+        if (vehicleClaim.count !== 1) {
+          throw new Error('BOOKING_VEHICLE_UNAVAILABLE');
+        }
+
+        const driverClaim = await tx.driverProfile.updateMany({
+          where: {
+            userId: driverId,
+            verificationStatus: 'VERIFIED',
+            availabilityStatus: 'AVAILABLE',
+          },
+          data: { availabilityStatus: 'BUSY' },
+        });
+        if (driverClaim.count !== 1) {
+          throw new Error('BOOKING_DRIVER_UNAVAILABLE');
+        }
+      }
+
       const booking = await tx.booking.create({
         data: {
           bookingNumber,
@@ -133,13 +155,6 @@ export const createBooking = async (
         },
       });
 
-      if (vehicleId) {
-        await tx.vehicle.update({
-          where: { id: vehicleId },
-          data: { status: 'ON_TRIP' },
-        });
-      }
-
       return { booking, cargo, trip, payment };
     });
 
@@ -161,6 +176,10 @@ export const createBooking = async (
 
     ApiResponse.success(res, result, 'Booking created successfully', 201);
   } catch (error) {
+    if (error instanceof Error && ['BOOKING_VEHICLE_UNAVAILABLE', 'BOOKING_DRIVER_UNAVAILABLE'].includes(error.message)) {
+      ApiResponse.conflict(res, 'The selected vehicle or driver was just assigned. Please refresh and try again.');
+      return;
+    }
     next(error);
   }
 };
