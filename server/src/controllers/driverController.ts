@@ -169,7 +169,13 @@ export const acceptBookingRequest = async (
 
       return tx.booking.findUnique({
         where: { id },
-        include: { customer: true, cargo: true, trip: true },
+        include: {
+          customer: {
+            select: { id: true, name: true, email: true, phone: true, avatar: true },
+          },
+          cargo: true,
+          trip: true,
+        },
       });
     });
 
