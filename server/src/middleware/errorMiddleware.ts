@@ -11,7 +11,7 @@ export const errorHandler = (
   console.error('[Error Middleware]:', err);
 
   if (err instanceof ZodError) {
-    const formattedErrors = err.errors.map((e) => ({
+    const formattedErrors = err.issues.map((e) => ({
       field: e.path.join('.'),
       message: e.message,
     }));
