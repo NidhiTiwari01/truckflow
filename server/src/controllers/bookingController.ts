@@ -353,29 +353,41 @@ export const cancelBooking = async (
       ApiResponse.badRequest(res, 'Cannot cancel a booking that is in transit or delivered');
       return;
     }
+    if (booking.status === 'CANCELLED') {
+      ApiResponse.badRequest(res, 'Booking is already cancelled');
+      return;
+    }
 
     const updatedBooking = await prisma.$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id },
+      const claim = await tx.booking.updateMany({
+        where: { id, status: booking.status },
         data: { status: 'CANCELLED' },
       });
+      if (claim.count !== 1) return null;
 
-      if (booking.vehicleId) {
-        await tx.vehicle.update({
-          where: { id: booking.vehicleId },
+      if (booking.vehicleId && booking.driverId) {
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, ownerId: booking.driverId, status: 'ON_TRIP' },
           data: { status: 'AVAILABLE' },
         });
-      }
-
-      if (booking.status === 'CONFIRMED') {
-        await tx.payment.updateMany({
-          where: { bookingId: id, status: 'PAID' },
-          data: { status: 'REFUNDED' },
+        await tx.driverProfile.updateMany({
+          where: { userId: booking.driverId, availabilityStatus: 'BUSY' },
+          data: { availabilityStatus: 'AVAILABLE' },
         });
       }
 
-      return updated;
+      await tx.payment.updateMany({
+        where: { bookingId: id, status: 'PAID' },
+        data: { status: 'REFUNDED' },
+      });
+
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!updatedBooking) {
+      ApiResponse.conflict(res, 'Booking state changed; refresh and try again');
+      return;
+    }
 
     await createNotification(
       booking.customerId,
