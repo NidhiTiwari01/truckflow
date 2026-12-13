@@ -161,11 +161,26 @@ export const verifyDriver = async (
       return;
     }
 
+    const activeAssignment = await prisma.booking.findFirst({
+      where: {
+        driverId: driverProfile.userId,
+        status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+      },
+      select: { id: true },
+    });
+
+    if (activeAssignment && status !== 'VERIFIED') {
+      ApiResponse.conflict(res, 'Cannot reject a driver while an active booking is assigned');
+      return;
+    }
+
     const updated = await prisma.driverProfile.update({
       where: { id: driverProfile.id },
       data: {
         verificationStatus: status,
-        availabilityStatus: status === 'VERIFIED' ? 'AVAILABLE' : 'OFFLINE',
+        availabilityStatus: activeAssignment
+          ? 'BUSY'
+          : status === 'VERIFIED' ? 'AVAILABLE' : 'OFFLINE',
       },
     });
 
@@ -247,6 +262,19 @@ export const updateVehicleStatus = async (
       return;
     }
 
+    const activeBooking = await prisma.booking.findFirst({
+      where: {
+        vehicleId: id,
+        status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+      },
+      select: { id: true },
+    });
+
+    if (activeBooking) {
+      ApiResponse.conflict(res, 'Vehicle status cannot be changed while it has an active booking');
+      return;
+    }
+
     const updated = await prisma.vehicle.update({
       where: { id },
       data: { status },
@@ -316,10 +344,58 @@ export const updateBookingStatusAdmin = async (
       return;
     }
 
-    const updated = await prisma.booking.update({
-      where: { id },
-      data: { status },
+    if (status !== 'CANCELLED') {
+      ApiResponse.badRequest(
+        res,
+        'Administrators may only cancel bookings here; other status changes must use the booking lifecycle'
+      );
+      return;
+    }
+
+    if (['DELIVERED', 'CANCELLED'].includes(booking.status)) {
+      ApiResponse.conflict(res, 'This booking is already in a terminal state');
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const claim = await tx.booking.updateMany({
+        where: { id, status: booking.status },
+        data: { status: 'CANCELLED' },
+      });
+      if (claim.count !== 1) return null;
+
+      if (booking.vehicleId) {
+        await tx.vehicle.updateMany({
+          where: { id: booking.vehicleId, status: 'ON_TRIP' },
+          data: { status: 'AVAILABLE' },
+        });
+      }
+
+      if (booking.driverId) {
+        const remainingActiveBooking = await tx.booking.findFirst({
+          where: {
+            driverId: booking.driverId,
+            id: { not: id },
+            status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+          },
+          select: { id: true },
+        });
+
+        if (!remainingActiveBooking) {
+          await tx.driverProfile.updateMany({
+            where: { userId: booking.driverId, availabilityStatus: 'BUSY' },
+            data: { availabilityStatus: 'AVAILABLE' },
+          });
+        }
+      }
+
+      return tx.booking.findUnique({ where: { id } });
     });
+
+    if (!updated) {
+      ApiResponse.conflict(res, 'Booking state changed; refresh and try again');
+      return;
+    }
 
     await logAudit({
       adminId,
