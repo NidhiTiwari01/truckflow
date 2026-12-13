@@ -530,6 +530,18 @@ export const updateAvailability = async (
     const userId = req.user?.userId;
     const { availabilityStatus } = updateAvailabilitySchema.parse(req.body);
 
+    const activeAssignment = await prisma.booking.findFirst({
+      where: {
+        driverId: userId,
+        status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+      },
+      select: { id: true },
+    });
+    if (activeAssignment && availabilityStatus !== 'BUSY') {
+      ApiResponse.conflict(res, 'Availability cannot be changed while you have an active booking');
+      return;
+    }
+
     const updated = await prisma.driverProfile.update({
       where: { userId },
       data: { availabilityStatus },
