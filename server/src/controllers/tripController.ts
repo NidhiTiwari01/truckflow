@@ -19,10 +19,27 @@ export const getTripById = async (req: AuthenticatedRequest, res: Response, next
               select: {
                 name: true,
                 phone: true,
-                driverProfile: true,
+                driverProfile: {
+                  select: {
+                    rating: true,
+                    totalTrips: true,
+                    verificationStatus: true,
+                  },
+                },
               },
             },
-            vehicle: true,
+            vehicle: {
+              select: {
+                id: true,
+                brand: true,
+                model: true,
+                vehicleType: true,
+                registrationNumber: true,
+                capacity: true,
+                status: true,
+                imageUrl: true,
+              },
+            },
             cargo: true,
           },
         },
