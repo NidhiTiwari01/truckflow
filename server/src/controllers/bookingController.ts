@@ -184,14 +184,31 @@ export const getMyBookings = async (
       orderBy: { createdAt: 'desc' },
       include: {
         cargo: true,
-        vehicle: true,
+        vehicle: {
+          select: {
+            id: true,
+            brand: true,
+            model: true,
+            vehicleType: true,
+            registrationNumber: true,
+            capacity: true,
+            status: true,
+            imageUrl: true,
+          },
+        },
         driver: {
           select: {
             id: true,
             name: true,
             phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+                verificationStatus: true,
+              },
+            },
           },
         },
         trip: true,
@@ -219,7 +236,18 @@ export const getBookingById = async (
       where: { id },
       include: {
         cargo: true,
-        vehicle: true,
+        vehicle: {
+          select: {
+            id: true,
+            brand: true,
+            model: true,
+            vehicleType: true,
+            registrationNumber: true,
+            capacity: true,
+            status: true,
+            imageUrl: true,
+          },
+        },
         customer: {
           select: {
             id: true,
@@ -227,7 +255,13 @@ export const getBookingById = async (
             email: true,
             phone: true,
             avatar: true,
-            customerProfile: true,
+            customerProfile: {
+              select: {
+                businessName: true,
+                city: true,
+                state: true,
+              },
+            },
           },
         },
         driver: {
@@ -237,7 +271,13 @@ export const getBookingById = async (
             email: true,
             phone: true,
             avatar: true,
-            driverProfile: true,
+            driverProfile: {
+              select: {
+                rating: true,
+                totalTrips: true,
+                verificationStatus: true,
+              },
+            },
           },
         },
         trip: true,
