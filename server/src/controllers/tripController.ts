@@ -159,9 +159,22 @@ export const simulateTripStep = async (req: AuthenticatedRequest, res: Response,
     const currentLat = Number((pLat + (dLat - pLat) * pct).toFixed(6));
     const currentLng = Number((pLng + (dLng - pLng) * pct).toFixed(6));
 
-    const isComplete = pct >= 0.98;
-    const bookingStatus = isComplete ? 'DELIVERED' : pct <= 0.05 ? 'DRIVER_ARRIVED' : 'IN_TRANSIT';
-    const tripStatus = isComplete ? 'COMPLETED' : pct <= 0.05 ? 'AT_PICKUP' : 'IN_TRANSIT';
+    const isComplete = pct >= 1;
+    const isAtPickup = pct > 0 && pct <= 0.05;
+    const bookingStatus = isComplete
+      ? 'DELIVERED'
+      : isAtPickup
+        ? 'DRIVER_ARRIVED'
+        : pct === 0
+          ? trip.booking.status
+          : 'IN_TRANSIT';
+    const tripStatus = isComplete
+      ? 'COMPLETED'
+      : isAtPickup
+        ? 'AT_PICKUP'
+        : pct === 0
+          ? trip.status
+          : 'IN_TRANSIT';
 
     const updated = await prisma.$transaction(async (tx) => {
       const bookingClaim = await tx.booking.updateMany({
