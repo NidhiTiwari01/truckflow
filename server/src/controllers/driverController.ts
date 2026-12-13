@@ -242,10 +242,20 @@ export const rejectBookingRequest = async (
         });
       }
 
-      await tx.driverProfile.updateMany({
-        where: { userId, availabilityStatus: 'BUSY' },
-        data: { availabilityStatus: 'AVAILABLE' },
+      const remainingActiveBooking = await tx.booking.findFirst({
+        where: {
+          driverId: userId,
+          status: { in: ['CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+        },
+        select: { id: true },
       });
+
+      if (!remainingActiveBooking) {
+        await tx.driverProfile.updateMany({
+          where: { userId, availabilityStatus: 'BUSY' },
+          data: { availabilityStatus: 'AVAILABLE' },
+        });
+      }
       return true;
     });
 
