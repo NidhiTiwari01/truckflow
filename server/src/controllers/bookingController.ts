@@ -370,10 +370,21 @@ export const cancelBooking = async (
           where: { id: booking.vehicleId, ownerId: booking.driverId, status: 'ON_TRIP' },
           data: { status: 'AVAILABLE' },
         });
-        await tx.driverProfile.updateMany({
-          where: { userId: booking.driverId, availabilityStatus: 'BUSY' },
-          data: { availabilityStatus: 'AVAILABLE' },
+        const otherActiveBooking = await tx.booking.findFirst({
+          where: {
+            id: { not: id },
+            driverId: booking.driverId,
+            status: { in: ['PENDING', 'CONFIRMED', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_TRANSIT'] },
+          },
+          select: { id: true },
         });
+
+        if (!otherActiveBooking) {
+          await tx.driverProfile.updateMany({
+            where: { userId: booking.driverId, availabilityStatus: 'BUSY' },
+            data: { availabilityStatus: 'AVAILABLE' },
+          });
+        }
       }
 
       await tx.payment.updateMany({
