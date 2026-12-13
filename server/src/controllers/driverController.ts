@@ -403,13 +403,30 @@ export const updateDriverLocation = async (
     const userId = req.user?.userId;
     const { latitude, longitude, tripId } = updateLocationSchema.parse(req.body);
 
-    await prisma.driverProfile.update({
-      where: { userId },
-      data: {
-        currentLatitude: latitude,
-        currentLongitude: longitude,
-      },
-    });
+    if (tripId && req.user?.role !== 'ADMIN') {
+      const assignedTrip = await prisma.trip.findFirst({
+        where: {
+          id: tripId,
+          booking: { is: { driverId: userId } },
+        },
+        select: { id: true },
+      });
+
+      if (!assignedTrip) {
+        ApiResponse.forbidden(res, 'You are not authorized to update this trip location');
+        return;
+      }
+    }
+
+    if (req.user?.role === 'DRIVER') {
+      await prisma.driverProfile.update({
+        where: { userId },
+        data: {
+          currentLatitude: latitude,
+          currentLongitude: longitude,
+        },
+      });
+    }
 
     if (tripId) {
       await prisma.trip.update({
